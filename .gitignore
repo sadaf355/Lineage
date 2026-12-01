@@ -7,6 +7,10 @@ __pycache__/
 .env
 .env.*
 !.env.example
+!.env.production.example
+!deploy/.env.production.example
+!**/.env.example
+!**/.env.production.example
 backend/data/*
 !backend/data/.gitkeep
 !backend/data/demo/
