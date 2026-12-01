@@ -3,22 +3,8 @@ from typing import Optional
 import uuid
 
 import bcrypt
-try:
-    from jose import jwt, JWTError
-except ImportError:  # local test environments may provide PyJWT instead
-    import jwt as _pyjwt
-    from jwt import PyJWTError as JWTError
-
-    class _JWTCompat:
-        @staticmethod
-        def encode(payload, key, algorithm):
-            return _pyjwt.encode(payload, key, algorithm=algorithm)
-
-        @staticmethod
-        def decode(token, key, algorithms):
-            return _pyjwt.decode(token, key, algorithms=algorithms)
-
-    jwt = _JWTCompat()
+import jwt
+from jwt import PyJWTError as JWTError
 
 from app.core.config import get_settings
 

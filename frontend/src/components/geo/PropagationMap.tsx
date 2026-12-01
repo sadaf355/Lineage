@@ -258,7 +258,7 @@ export default function PropagationMap({ onViewSources, onNavigate, focusNodeId 
         {(tier !== "all" || platform !== "all" || touched) && (
           <button onClick={resetFilters} className="ml-auto text-[11.5px] font-semibold text-brand hover:underline">Reset filters</button>
         )}
-        {statsBusy && <span className="text-[10.5px] text-faint animate-pulse">updating…</span>}
+        {statsBusy && <span className="text-[10.5px] text-muted">updating…</span>}
       </div>
 
       <div className="grid xl:grid-cols-[1fr_390px] gap-5">
