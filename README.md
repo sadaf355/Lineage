@@ -1,373 +1,253 @@
-# LINEAGE — Full Stack (Phases 1–6 Complete)
+# LINEAGE
 
-> **Complete build: see `docs/RUN_FIRST.md` for verification details and operational guidance.**
->
-> ## START HERE (fastest way to a working install)
->
-> ```bash
-> python scripts/first_run.py             # installs, runs backend + frontend tests, builds, prints a PASS/FAIL table
-> python scripts/first_run.py --start     # same, then starts the API (8000) and the app (5173)
-> python scripts/first_run.py --ml        # also installs the optional ML models (Python 3.12 only)
-> ```
->
-> The core install (`backend/requirements.txt`) works on Python 3.11 - 3.13 and runs without the ML stack: detection then uses the
-> labelled pixel-heuristic fallback. The real classifier, face embedding and heatmap come from `backend/requirements-ml.txt`.
-> See `docs/RUN_FIRST.md` for what has and has not been verified.
+**Evidence-first investigation and takedown preparation for deepfake and non-consensual intimate imagery (NCII) incidents.**
 
+[![LINEAGE CI](https://github.com/sadaf355/Lineage/actions/workflows/ci.yml/badge.svg)](https://github.com/sadaf355/Lineage/actions/workflows/ci.yml)
+![Python 3.12](https://img.shields.io/badge/python-3.12-blue)
+![Node 20](https://img.shields.io/badge/node-20-green)
 
-AI-powered synthetic identity abuse investigation platform.
-**Don't just detect the deepfake. Trace the attack.**
+## What is LINEAGE
 
-This package contains the real, working application: a FastAPI backend with a
-genuine database, real ML models, and encrypted storage, plus the React
-frontend wired to it. The mock `caseData.ts` file is gone — every number the
-UI displays now comes from the server.
+LINEAGE is a full-stack investigation workspace designed for victims, survivor-support advocates, legal responders, and trust-and-safety teams dealing with synthetic identity abuse and non-consensual intimate imagery (NCII). It enables authorized users to document an incident, store submitted media encrypted at rest, record cryptographic hashes and upload-time metadata snapshots, trace public re-uploads, and assemble signed evidence bundles and draft legal submissions. Every automated analysis result is presented as an investigative signal with stated caveats rather than a verdict or proof.
 
----
+## The problem it addresses
 
-## Quick start
+When manipulated or non-consensual imagery spreads across websites and messaging platforms, intermediaries routinely strip EXIF/XMP metadata, re-encode media, or delete posts before records can be preserved. Ad-hoc screenshots lack cryptographic continuity, while raw AI detection probabilities are frequently overstated as conclusive proof. LINEAGE preserves raw evidence bytes, initial metadata state, and an auditable custody sequence from first ingest while keeping an investigator in control of all external decisions.
 
-You need **Python 3.12+** and **Node 20+**. Run the backend and frontend in
-two separate terminals.
+## Key features
 
-### Terminal 1 — backend
+- **Evidence & integrity**: Streams uploads into encrypted storage with SHA-256 hashing, records immutable upload-time metadata snapshots, appends events to a per-case hash chain, and exports Ed25519-signed ZIP bundles verifiable offline (`scripts/verify_manifest.py`).
+- **Analysis**: Computes 64-bit perceptual hashes (aHash, pHash, dHash), runs optional Hugging Face deepfake classification (falling back explicitly to a labelled pixel heuristic) and FaceNet embeddings, checks C2PA Content Credentials presence, and flags metadata inconsistencies.
+- **Spread tracing**: Traces user-submitted public URLs to match re-uploaded images via perceptual hashes and optional ORB + RANSAC feature matching, builds an attribution-gap summary and propagation graph (in-memory or Neo4j), and maps investigator-verified or EXIF-derived locations.
+- **Legal & takedown**: Generates working draft PDFs across four configurable packs—Platform Preservation Request (`preservation`), India IT Rules Notice (`it_rules`: 2 h high-risk complaint, 3 h order, 36 h individual complaint), US TAKE IT DOWN Act Request (`tida`: 48 h), and NCRP Complaint Summary (`ncrp`)—plus a BSA Section 63 certificate draft gated on counsel review status.
+- **Security & privacy**: Encrypts stored uploads with Fernet, encrypts TOTP MFA secrets with single-use recovery codes, scans uploads via streaming EICAR/pixel/ClamAV checks (`off`, `log`, or `enforce`), retains deletion tombstones, and supports configurable case retention.
+- **Safety & responsible use**: Blurs sensitive media previews by default, provides a Quick Exit control, offers a bilingual English/Hindi `/responsible-use` guide, enforces PII redaction before optional external LLM prose calls, and never dispatches takedowns automatically.
+
+## How it works
+
+```mermaid
+flowchart LR
+    U["1. Upload media"] --> S["2. Sniff, limits & malware scan"]
+    S --> E["3. Fernet encrypted storage + SHA-256"]
+    E --> M["4. Upload-time metadata snapshot"]
+    M --> A["5. Hashing, detection & forensics"]
+    A --> C["6. Per-case hash-chained audit log"]
+    C --> B["7. Ed25519 manifest & signed ZIP bundle"]
+```
+
+**Incident walkthrough (from case creation to verifiable bundle):**
+
+1. **Register and authenticate**: A user registers an account (`POST /auth/register`), logs in with short-lived JWT access tokens and rotated refresh cookies, optionally enrols TOTP MFA, and creates an incident workspace.
+2. **Upload and preserve media**: Submitted images, videos, or audio files pass magic-byte sniffing, pixel/decompression-ratio/frame/duration limit checks, and streaming malware/EICAR scanning before encrypted storage and SHA-256 recording.
+3. **Snapshot and analyze**: LINEAGE saves an immutable upload-time metadata snapshot, runs forensic consistency checks on images (EXIF/XMP/IPTC/ICC), computes perceptual hashes, and runs optional deepfake/face-embedding models.
+4. **Trace and map spread**: The investigator logs known sightings or submits a public URL for bounded hash/ORB matching, then manually accepts or rejects candidate matches before updating the propagation graph.
+5. **Review gaps and draft submissions**: Rule-based checks generate an Attribution Gap analysis, chronological timeline, case report PDF, and draft legal/takedown PDFs stamped with the deployment's `LEGAL_REVIEW_STATUS`.
+6. **Sign and export**: Signing creates an Ed25519 manifest (`manifest.json`) anchored to the case audit chain head hash; bundle export packages indexes, `hashes.sha256`, `custody_log.json`, `verify_manifest.py`, and optional encrypted-at-rest source media into one ZIP.
+
+## Architecture
+
+| Component | Technology | Role |
+|---|---|---|
+| Backend API | FastAPI (Python 3.12) | 20 router modules (102 paths / 117 operations), auth, upload guard, forensics, bundles |
+| ORM & migrations | SQLAlchemy + Alembic | 12 model modules and 7 migration revisions (up to `e81a4b2c9d10`) |
+| Frontend SPA | React 18, Vite 5, TypeScript, Tailwind | 16 screens covering upload, locker, lineage map/graph, reports, automation, settings |
+| Primary database | SQLite (dev) / PostgreSQL 16 (prod) | Case, media, snapshot, audit chain, manifest, and tombstone persistence |
+| Background worker | Redis 7 + Python worker (`app.worker`) | Optional async job queue, scheduled retention purge, and abandoned-capture sweep |
+| Malware scanner | Built-in stream guard + optional ClamAV | Sniffing, EICAR detection, decompression/video bounds, and optional `clamd` integration |
+| Graph store | In-memory KnowledgeGraph / optional Neo4j | Investigation graph view derived from SQL records with automatic in-memory fallback |
+
+```text
+.
+├── backend/
+│   ├── alembic/             Database migration environment and 7 schema revisions
+│   ├── app/
+│   │   ├── core/            Settings, security headers, password hashing, PyJWT auth
+│   │   ├── models/          SQLAlchemy models (incidents, media, sources, audit, tombstones)
+│   │   ├── routers/         20 FastAPI router modules (102 paths / 117 API operations)
+│   │   └── services/        Encryption, hashing, metadata forensics, bundles, legal packs, ML
+│   ├── eval/                Detector evaluation harness and leakage checks
+│   └── tests/               Pytest test suite (unit, API, migration, hygiene, Neo4j integration)
+├── frontend/
+│   ├── src/screens/         16 React views including Landing, Locker, Lineage, Report, ResponsibleUse
+│   └── tests/e2e/           Playwright E2E and @axe-core/playwright accessibility specs
+├── deploy/                  Production Docker Compose, Caddyfile, clamd.conf, .env.production.example
+├── docs/                    Threat model, integrity specs, forensics notes, model card, runbooks
+├── scripts/                 Dependency audit, offline manifest verifier, SBOM, backup/restore tools
+├── blender/                 Standalone Blender script for rendering the 3D scene asset
+├── .github/workflows/       CI pipeline and security/SBOM workflows
+├── DEPLOY.md                Deployment notes and operational caveats
+└── docker-compose.demo.yml  HTTP-only local multi-container demo Compose template
+```
+
+## Evidence integrity model
+
+- **Per-case hash chain**: Every audited action writes a SHA-256 `event_hash` linking canonical event fields (`incident_id`, `seq`, `actor_user_id`, `actor_email`, `action`, `target_type`, `target_id`, `details_json`, `created_at`) to `prev_hash` (`seq` 1..N, enforced unique per incident). Chain verification detects modified, inserted, or missing rows inside a case log.
+- **Signed manifests & anchors**: An Ed25519 signing key signs the canonical JSON manifest of evidence SHA-256 digests and embeds `audit_anchor` (the audit chain head sequence and hash). Exporting a bundle copies `audit_anchor` into `bundle_index.json`, `custody_log.json`, and `manifest.json` for offline comparison against an externally stored head hash (`scripts/verify_manifest.py`).
+- **Signed case bundle contents** (when exported via `GET /incidents/{id}/evidence/bundle`):
+  - `README_VERIFY.txt` — step-by-step third-party verification instructions.
+  - `manifest.json` — latest Ed25519-signed manifest envelope (if generated).
+  - `hashes.sha256` & `evidence_index.csv` — `sha256sum -c`-compatible checksums and recorded timestamps.
+  - `bundle_index.json` & `custody_log.json` — full archive index, `audit_anchor`, and exported hash-chain events.
+  - `verify_manifest.py` — standalone offline verifier script.
+  - `files/` — original media files, included **only** when the caller explicitly passes `include_files=true`.
+- **Metadata snapshot comparison (`POST /incidents/{id}/media/{mid}/metadata/compare`)**: Compares a later copy against the upload-time snapshot and classifies the state as:
+  - `unchanged` — comparable metadata fields match the preserved snapshot.
+  - `changed against snapshot` — shared metadata fields differ in value from the preserved snapshot.
+  - `stripped` — metadata present in the preserved snapshot is absent in the compared copy.
+  - `inconsistent` — some earlier fields are absent (when stripping cannot be distinguished from parser coverage).
+  - `unknown` — no preserved snapshot exists or no comparable fields are shared.
+- **What it does NOT prove**: Integrity records confirm that stored bytes and logs have not been silently altered after upload. They do **not** prove who created or originally posted the media, whether depicted events occurred, a creator's IP address, or legal admissibility by themselves.
+
+## Security and privacy
+
+- **At-rest encryption**: Uploaded media and page captures are encrypted on disk (or optional S3-compatible storage) using Fernet (`FILE_ENCRYPTION_KEY`), with key rotation via `FILE_ENCRYPTION_KEY_PREVIOUS`. Temporary decrypted inspection files are cleaned on exit and server startup.
+- **Authentication & MFA**: Uses HS256 JWT access tokens (`PyJWT`), single-use rotated refresh tokens stored hashed in SQL with `X-Lineage-CSRF` protection, and TOTP MFA (`MFA_ENCRYPTION_KEY`) with single-use recovery codes.
+- **Upload defenses**: Magic-byte sniffing (`UPLOAD_SNIFF_MODE`), pixel/decompression-ratio/frame/duration limits enforced before heavy decoding, and streaming EICAR/ClamAV scanning (`MALWARE_SCAN_MODE`: `off`, `log`, or `enforce`).
+- **Case tombstones & retention**: Deleting an incident records a `CaseTombstone` containing the final audit head hash and deletes encrypted files. Optional `RETENTION_PURGE_ENABLED` purges expired cases after `DATA_RETENTION_DAYS`, and `CAPTURE_SWEEP_ENABLED` cleans unaccepted page captures after `CAPTURE_SWEEP_GRACE_MINUTES` (floored at 60 minutes).
+- **Documentation**: See [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md), [docs/EVIDENCE_INTEGRITY.md](docs/EVIDENCE_INTEGRITY.md), [docs/METADATA_FORENSICS.md](docs/METADATA_FORENSICS.md), and runbooks for [Incident Response](docs/runbooks/INCIDENT_RESPONSE.md), [Key Compromise](docs/runbooks/KEY_COMPROMISE.md), [Backup & Restore](docs/runbooks/BACKUP_RESTORE.md), and [DPIA Template](docs/runbooks/DPIA_TEMPLATE.md).
+
+## Quick start (local dev)
+
+**Prerequisites**: Python `3.12` (tested on `3.12.10`), Node `20.x` or compatible LTS, and `npm`.
+
+### 1. Start the backend API
+
+*Linux / macOS:*
 
 ```bash
 cd backend
-python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
+python3.12 -m venv .venv
+source .venv/bin/activate
 pip install -r requirements.txt
 cp .env.example .env
-uvicorn app.main:app --reload
+alembic upgrade head
+uvicorn app.main:app --port 8000
 ```
 
-First start takes ~30 seconds because it downloads and loads the face
-detection/embedding models. Watch for these lines:
+*Windows (PowerShell):*
 
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+Copy-Item .env.example .env
+alembic upgrade head
+uvicorn app.main:app --port 8000
 ```
-INFO:  Face detection/embedding models loaded.
-INFO:  Application startup complete.
-```
 
-> **Note on the install itself:** `requirements.txt` installs the CPU-only
-> build of PyTorch via `--extra-index-url https://download.pytorch.org/whl/cpu`
-> — the standard, documented way to avoid pulling in ~2.5GB of unused NVIDIA
-> CUDA libraries on a machine with no GPU. This line could not be verified
-> in the sandbox this was built in (that specific domain was network-blocked
-> there), so it's untested end-to-end — if `pip install` can't find
-> `torch==2.2.2+cpu` for some reason, delete the `--extra-index-url` line and
-> the `+cpu` suffixes from the two torch lines; pip will install the regular
-> (larger) build instead, which works identically, just uses more disk.
+Confirm startup: `GET http://127.0.0.1:8000/health` returns HTTP `200` with `"status":"ok"`.
+Install test and audit dependencies with `pip install -r requirements-dev.txt`. Optional heavy ML models are specified in [backend/requirements-ml.txt](backend/requirements-ml.txt), and optional C2PA cryptographic validation in [backend/requirements-c2pa.txt](backend/requirements-c2pa.txt).
 
-API runs at `http://localhost:8000` · interactive docs at `http://localhost:8000/docs`
+### 2. Start the frontend
 
-### Terminal 2 — frontend
+In a second terminal:
 
 ```bash
 cd frontend
-npm install
 cp .env.example .env
+npm install
 npm run dev
 ```
 
-App runs at `http://localhost:5173`.
+*(On PowerShell, use `Copy-Item .env.example .env`.)* Open `http://localhost:5173`, select **Get Started** (or visit `/login`), and register your first user account in the UI.
 
-### Optional — Neo4j (graph persistence)
-
-The app works without Neo4j; the investigation graph is then served from memory.
-To persist it in Neo4j Community:
+### 3. Run tests and audits locally
 
 ```bash
-cd backend
-docker compose up -d neo4j          # Browser http://localhost:7474, Bolt bolt://localhost:7687
+# Backend suite (from backend/ with .venv active)
+pytest -q -p no:cacheprovider
+
+# Frontend typecheck, unit tests, and production build (from frontend/)
+npx tsc --noEmit
+npm run test
+npm run build
+
+# Frontend end-to-end & accessibility suite (from frontend/)
+# On a fresh Linux machine, run `npx playwright install --with-deps chromium` first.
+npm run test:e2e
+
+# Python dependency vulnerability check (from repo root with pip-audit==2.10.1 installed)
+python scripts/audit_python.py
 ```
 
-Then in `backend/.env` set `NEO4J_URI=bolt://localhost:7687` and `NEO4J_PASSWORD=<the NEO4J_PASSWORD
-you started compose with; dev default lineage-dev-password>` and restart the backend. `GET /health`
-reports `"neo4j": "connected"` (or `"fallback"`). Sync manually with
-`python -m app.services.graph_sync sync-all` (idempotent; safe to repeat).
+## Configuration
 
-### Setting up your first case
+Full templates live in [backend/.env.example](backend/.env.example), [frontend/.env.example](frontend/.env.example), and [deploy/.env.production.example](deploy/.env.production.example). Never commit `.env` files.
 
-This app ships with zero data — there's no seeded/demo content anywhere. To
-avoid staring at a completely empty app on first run, a setup script creates
-one real example case:
+| Variable | Purpose | Default | Required in production |
+|---|---|---|---|
+| `ENV` | Runtime mode (`development` / `production`) | `development` | Yes (`production`) |
+| `DATABASE_URL` | SQLAlchemy DSN | `sqlite:///./data/lineage.db` | Yes (PostgreSQL) |
+| `JWT_SECRET_KEY` | HS256 JWT signing secret | `dev-only-secret-change-me` | **Yes** |
+| `FILE_ENCRYPTION_KEY` | Fernet key for stored uploads | `""` (dev key auto-created) | **Yes** |
+| `MANIFEST_SIGNING_KEY` | Ed25519 seed/PEM for manifests | `""` (dev key auto-created) | **Yes** |
+| `MFA_ENCRYPTION_KEY` | Fernet key for TOTP secrets | `""` | **Yes** (if MFA enabled) |
+| `MFA_REQUIRED` | Block non-auth routes until MFA enrolled | `false` | Recommended (`true`) |
+| `AUTH_COOKIE_SECURE` | Mark refresh cookies `Secure` | `false` | **Yes** (`true`) |
+| `CORS_ORIGINS` | Allowed frontend origin list | `http://localhost:5173,...` | **Yes** |
+| `MALWARE_SCAN_MODE` | Upload scanner (`off`/`log`/`enforce`) | `log` | Recommended (`enforce`) |
+| `UPLOAD_SNIFF_MODE` | Byte-level sniffing (`off`/`log`/`enforce`) | `enforce` | Recommended (`enforce`) |
+| `MAX_UPLOAD_MB` | Maximum accepted upload size (MB) | `500` | Configured |
+| `LEGAL_REVIEW_STATUS` | Counsel review gate (`pending`/`approved`) | `pending` | Advisory (`pending` until reviewed) |
+| `PRELOAD_MODELS` | Load ML models at startup | `true` (`false` in `.env.example`) | Optional |
+| `REDIS_URL` | Redis broker for worker & rate limits | `""` | Yes if worker enabled |
+| `DATA_RETENTION_DAYS` | Retention window before purge (if enabled) | `30` | Optional |
+| `HOSTING_RDAP_ENABLED` | Query public RDAP for traced domains/IPs | `false` | No (off by default) |
+| `NEO4J_URI` | Optional Neo4j Bolt URI | `""` (in-memory fallback) | No |
+| `ANTHROPIC_API_KEY` | Optional Claude API key for prose/Copilot | `""` (deterministic fallback) | No |
+| `GEMINI_API_KEY` | Optional Gemini search-phrase helper | `""` | No |
+| `ADMIN_EMAILS` | Allow-list for `/admin/operations/summary` | `""` | Optional |
+| `VITE_API_URL` | Frontend API base URL (`frontend/.env`) | `http://localhost:8000` | **Yes** |
 
-```bash
-cd backend
-python seed_riya_case.py --media path/to/a/real/photo/or/video.jpg
-```
+## Production deployment
 
-This runs the file through the **real** detection and fingerprinting
-pipeline — the same code path a user's upload goes through — and creates one
-investigation ("Riya's Case"). The seed script may also create a local demo
-account for presentation use, but the application itself never auto-registers
-a user after a failed login. It does **not** fabricate sources, evidence, or a
-report — those are only ever created by a real person using the app, same as
-any other case would be. Safe to re-run; it won't create a duplicate.
+[deploy/docker-compose.prod.yml](deploy/docker-compose.prod.yml) defines a multi-container stack: Caddy (`80`/`443` HTTPS reverse proxy), PostgreSQL 16, Redis 7, ClamAV, FastAPI (`api`), Python background worker (`worker`), and the static Vite frontend (`web`). Only Caddy publishes external ports; Postgres, Redis, and ClamAV remain on the internal Docker network. See [DEPLOY.md](DEPLOY.md) for deployment architecture notes.
 
-Everything past that point — every other case, every source, every piece of
-evidence — is created by you, through the app, and stored for real.
+Checklist before going live:
+1. Copy `deploy/.env.production.example` to `deploy/.env` and generate unique high-entropy values for `POSTGRES_PASSWORD`, `JWT_SECRET_KEY`, `FILE_ENCRYPTION_KEY`, `MANIFEST_SIGNING_KEY`, and `MFA_ENCRYPTION_KEY`.
+2. Set `DOMAIN` so `app.<domain>` and `api.<domain>` resolve under the same parent domain (required for same-site refresh cookies).
+3. Keep `MFA_REQUIRED=true` and ensure `LEGAL_REVIEW_STATUS` reflects real counsel sign-off (see [docs/LEGAL_REVIEW.md](docs/LEGAL_REVIEW.md)).
+4. Back up the PostgreSQL volume, `lineage_data` volume, and `FILE_ENCRYPTION_KEY` together (see [docs/runbooks/BACKUP_RESTORE.md](docs/runbooks/BACKUP_RESTORE.md)); losing `FILE_ENCRYPTION_KEY` renders encrypted evidence unreadable.
+5. Validate the Compose syntax (`docker compose -f deploy/docker-compose.prod.yml config -q` with required env vars set). Note: the ClamAV production Compose stack has **not yet been verified end-to-end** against live traffic in this repository's build environment.
 
-### Using it
+## Testing and CI
 
-1. Click **Get Started** → **Create Account** (or log in with an existing account).
-2. Open **Riya's Case** from Investigations to see a fully analyzed example:
-   real detection score, real fingerprint (including a real face embedding
-   if a face was in the photo you provided), all loaded from the database.
-3. Click **+ Add Source** on the Evidence Locker or Lineage tab. You can now paste a public URL and use **Trace URL** to inspect its page images automatically; matched sources are timestamped and preserved with a page hash. You can
-   optionally link it to an earlier source to build the propagation graph.
-4. **Attribution Gap** → *Run Attribution Analysis* — real, rule-based logic
-   over whatever sources actually exist for this case.
-5. **Incident Report** → *Generate Report* → **Download PDF**.
-6. **New Case**, top of the sidebar, to start a second, independent
-   investigation — upload a different file and it goes through the same
-   real pipeline.
+GitHub Actions workflows live in [.github/workflows/ci.yml](.github/workflows/ci.yml) and [.github/workflows/security.yml](.github/workflows/security.yml):
 
----
-
-## Architecture (Phases 1–6)
-
-| Phase | What it adds | Where |
+| Job | Checks run | Latest measured local result |
 |---|---|---|
-| Base | Auth, cases, encrypted media, detection, fingerprints, sources, evidence, attribution gap, incident report | `routers/`, `services/` |
-| 1 | Source locations with provenance tiers (EXIF = verified, investigator, inferred), 3D propagation map | `models/location.py`, `routers/geo.py`, `components/geo/` |
-| 2 | Geographic heatmap, hotspots, activity score | `services/geo_intel.py`, `/geo-stats` |
-| 3A | Investigation knowledge graph; persisted to **Neo4j** with automatic in-memory fallback | `services/knowledge_graph.py`, `neo4j_service.py`, `graph_store.py` (all Cypher), `graph_sync.py` |
-| 3B | **Investigation Copilot** (Graph RAG) | `services/graph_rag.py`, `POST /incidents/{id}/copilot` |
-| 4 | **ML Intelligence**: visual similarity, unusual patterns, clusters | `services/ml_intelligence.py`, `/incidents/{id}/ml…` |
-| 5 | **Case Automation**: summary, evidence gaps, timeline, versioned report, alert DRAFT, export, workflow status, audit trail | `services/case_automation.py`, `routers/automation.py`, `services/audit.py` |
-| 6 | Integration, navigation fixes, per-request graph reuse, docs | — |
+| `backend` | `compileall` on `app eval prefetch_models.py`, `pytest --cov=app --cov-fail-under=70` | **478 passed, 9 skipped** (0 failed); `compileall` exit `0` |
+| `dependency-audit` | `python scripts/audit_python.py` (`pip-audit`), `npm audit --omit=dev --audit-level=high --package-lock-only` | `pip-audit: ok`; `found 0 vulnerabilities` |
+| `frontend` | `npm run test` (Vitest), `npm run build` (`tsc -b && vite build`), Playwright + `@axe-core/playwright` E2E/a11y | **13 passed** (Vitest); **24 passed** (Playwright, 0 serious axe issues) |
+| `docker-config` | `docker compose config` validation on [backend/docker-compose.yml](backend/docker-compose.yml) & [docker-compose.demo.yml](docker-compose.demo.yml), `bash -n scripts/demo.sh` | Config checks validated (`exit 0`) |
+| `security.yml` | CodeQL (Python + JS/TS), Gitleaks secret scan, CycloneDX SBOM generation (`scripts/make_sbom.py`) | Configured in GitHub Actions |
 
-Every module reads the same records through one graph (`graph_sync.load_graph`), so investigation, media,
-evidence, source, platform, account, location, fingerprint and detection IDs are identical everywhere.
+Additional operational guides: [docs/RUN_FIRST.md](docs/RUN_FIRST.md) and [docs/DEMO_RUNBOOK.md](docs/DEMO_RUNBOOK.md).
 
-**Integrity rules (enforced in code and covered by tests):** nothing is fabricated; missing data is reported as a
-gap; `confirmed` / `inferred` / `unknown` statuses are copied, never upgraded; ML output is labelled analysis
-("visually similar", "unusual pattern"), never identity or proof; nothing is ever sent outside LINEAGE.
+## Status and limitations
 
-### Investigation Copilot (Graph RAG)
-Detects the question's intent (appearances, sources, locations, propagation, evidence, missing information),
-retrieves the relevant graph relationships and evidence, and answers with every statement labelled
-**VERIFIED FACT / INFERENCE / UNKNOWN** plus evidence, source and location references. If nothing supports an
-answer it says **"Insufficient evidence."** With `ANTHROPIC_API_KEY` set, an LLM may rewrite the prose only; an LLM
-answer that cites unknown codes or hides insufficient evidence is discarded. The key stays on the backend.
+- **Detector accuracy is unmeasured**: `backend/eval/images/` ships empty; no precision/recall evaluation has been run on a labelled dataset yet (see [docs/DETECTOR_MODEL_CARD.md](docs/DETECTOR_MODEL_CARD.md)). Without `requirements-ml.txt`, detection uses the explicitly labelled pixel-heuristic fallback.
+- **Legal packs require counsel review**: `LEGAL_REVIEW_STATUS` defaults to `pending`. Configurable statutory deadlines (India IT Rules 2 h / 3 h / 36 h tracks, US TAKE IT DOWN Act 48 h, NCRP) are planning aids requiring counsel confirmation and are not legal advice.
+- **RFC 3161 timestamps**: `MANIFEST_TSA_URL` is blank by default and has not been tested against a live Time-Stamp Authority; in-process parsing checks imprint, nonce, and time without validating the TSA CMS signature or certificate chain (verify via OpenSSL, see [docs/EVIDENCE_INTEGRITY.md](docs/EVIDENCE_INTEGRITY.md)).
+- **Optional external integrations**: When `ANTHROPIC_API_KEY` or `GEMINI_API_KEY` is blank, report summaries and Copilot use deterministic grounded output and search-phrase generation is disabled; PII redaction (`PROMPT_REDACT_PII=true`) runs before optional external prose calls, and Gemini search phrases require explicit per-image consent.
+- **Hindi PDF font availability**: [report_pdf.py](backend/app/services/report_pdf.py) checks for system Devanagari fonts (`NotoSansDevanagari-Regular.ttf` or `Lohit-Devanagari.ttf`) and falls back to `Helvetica` when absent, which does not render Devanagari glyphs.
+- **CI environment coverage**: The 9 skipped backend tests cover live Neo4j integration (skipped when `NEO4J_TEST_URI` is unset) and the PostgreSQL parallel-writer sequence test (`test_audit_db.py`, skipped without `TEST_POSTGRES_URL`). Full Docker + ClamAV Compose orchestration is not run in CI.
+- **Static & optional components**: The `Roadmap` UI screen contains static product copy; RDAP hosting enrichment, C2PA signature verification (`requirements-c2pa.txt`), and headless browser tracing are disabled or optional by default.
 
-### ML Intelligence (Lineage → *ML Intelligence* tab)
-- **Similarity** — 64-bit perceptual hash (keyframes for video); stored face-embedding cosine shown separately.
-- **Anomalies** — bursts, unusually rapid spread, wide geographic spread, measured against the case's own baseline;
-  otherwise **"Insufficient data."**
-- **Clusters** — single-linkage groups of visually similar media with sources, platforms, locations, evidence.
-Each result shows model name/version, timestamp, score, factors and evidence, and can be marked reviewed.
+## Responsible use
 
-### Case Automation (investigation tab *Case Automation*)
-Summary (facts by status) · evidence gaps · timeline (OBSERVED / RECORDED / CONFIRMED / INFERRED / UNKNOWN) ·
-versioned investigation report + PDF · cyber-department alert **DRAFT — REQUIRES INVESTIGATOR REVIEW**
-(Edit / Approve / Export; approval only records the decision, nothing is sent; a draft needs media, evidence and an
-external source) · JSON/PDF export · status New → Analyzing → Evidence Collected → Review Required → Report Ready →
-Closed (investigator-controlled; ML never changes it) · audit trail with the authenticated actor.
+LINEAGE is built strictly for victim support, defensive evidence preservation, and authorized incident response. The application includes a bilingual English/Hindi [ResponsibleUse](frontend/src/screens/ResponsibleUse.tsx) page at `/responsible-use` setting explicit boundaries:
 
-### Fallbacks
-| Condition | Behaviour |
-|---|---|
-| Neo4j not configured / down | Graph served from memory; UI shows "Neo4j unavailable — using in-memory graph." |
-| No LLM key | Copilot returns the grounded answer; UI shows "LLM unavailable — showing grounded graph/evidence context." |
-| Too little data for ML | "Insufficient data." (no synthetic data is created) |
-| No location / relationship / evidence | Empty states and evidence gaps; nothing is guessed |
+- Only upload media you are authorized to preserve or investigate.
+- Do not use LINEAGE to target, harass, or surveil individuals, or to perform non-consensual identity searches.
+- Do not treat detection scores, metadata checks, or draft legal packs as legal advice or conclusive proof. In India, urgent cybercrime complaints can be filed through [cybercrime.gov.in](https://www.cybercrime.gov.in/).
 
-## Environment variables (`backend/.env`, see `.env.example`)
+## Contributing, security reporting, and license
 
-| Variable | Required | Purpose |
-|---|---|---|
-| `DATABASE_URL` | no (SQLite default) | SQLAlchemy DSN |
-| `JWT_SECRET_KEY` | **yes for any shared deployment** | JWT signing secret |
-| `FILE_ENCRYPTION_KEY` | recommended | Fernet key for uploads (auto-generated locally if blank) |
-| `CORS_ORIGINS` | no | Allowed frontend origins |
-| `NEO4J_URI`, `NEO4J_USER`, `NEO4J_PASSWORD`, `NEO4J_DATABASE` | no | Neo4j connection (blank URI = in-memory graph) |
-| `NEO4J_CONNECT_TIMEOUT`, `NEO4J_RETRY_SECONDS`, `NEO4J_AUTO_SYNC` | no | Fallback timing; re-sync on read |
-| `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` | no | Optional LLM (report summary, Copilot prose) |
-| `COPILOT_LLM_PROVIDER`, `COPILOT_MODEL`, `COPILOT_MAX_TOKENS` | no | Copilot LLM (`none` disables) |
-| `GEMINI_API_KEY`, `GEMINI_SEARCH_MODEL`, `MAX_WEB_SEARCHES_PER_MEDIA` | no | Consent-gated search-phrase generation |
-| `ML_SIMILARITY_THRESHOLD`, `ML_CLUSTER_THRESHOLD`, `ML_ANOMALY_MIN_OBSERVATIONS`, `ML_ANOMALY_MIN_RELATIONSHIPS`, `ML_BURST_RATIO`, `ML_GEO_SPREAD_KM` | no | ML thresholds |
-| `PRELOAD_MODELS`, `DATA_DIR`, `UPLOADS_DIR`, `MAX_UPLOAD_MB` | no | Runtime options |
-| `UPLOAD_SNIFF_MODE` (`enforce`/`log`/`off`), `UPLOAD_SNIFF_STRICT_AV` | no | Upload content sniffing (see `docs/THREAT_MODEL.md`) |
-| `VITE_API_URL` (`frontend/.env`) | no | Backend URL for the frontend (no secrets go here) |
-
-Never commit `.env`; both `.env` files are gitignored.
-
-## Tests
-
-```bash
-cd backend
-pytest tests                                  # full suite; live-Neo4j tests skip without a server
-NEO4J_TEST_URI=bolt://localhost:7687 NEO4J_TEST_PASSWORD=<pw> pytest tests   # include live Neo4j
-cd ../frontend && npm run build              # TypeScript check (tsc -b) + production build
-```
-The frontend has no automated test runner.
-
-## Demo sequence
-
-1. Start Neo4j (optional), backend, frontend; create an account or log in with an existing account.
-2. Open a case → **Overview / Detection / Fingerprinting** (real model score + aHash) → **Evidence Locker**.
-3. **Lineage / Propagation** → *3D Propagation Map* (heatmap/hotspots) → *Source Graph*.
-4. *Investigation Copilot* → "What is the propagation path and what evidence supports it?"
-5. *ML Intelligence* → similarity / anomalies / clusters ("Insufficient data." where the case is too small).
-6. **Case Automation** → summary, gaps, timeline → *Generate* report → PDF.
-7. *Generate draft* → banner "DRAFT — REQUIRES INVESTIGATOR REVIEW" → Edit / Approve / Export (never sent);
-   cases without an external source get "Insufficient evidence for an alert draft."
-8. Set status, show the audit trail, *Export JSON*.
-
----
-
-## Using PostgreSQL instead of SQLite
-
-SQLite is the default so the app runs with zero setup. To use your local
-Postgres, edit `backend/.env`:
-
-```
-DATABASE_URL=postgresql+psycopg2://YOUR_USER:YOUR_PASSWORD@localhost:5432/lineage
-```
-
-Create the database first (`createdb lineage`, or via pgAdmin). Tables are
-created automatically on startup.
-
-> **Postgres has been tested end-to-end**: real login, incident creation, file
-> upload, detection, fingerprinting (including a real 512-dim face embedding),
-> demo seeding, attribution-gap generation, report generation, and PDF export
-> were all run against a real PostgreSQL 16 instance and verified by querying
-> the tables directly afterward. `create_all()` creates all 10 tables cleanly
-> with no Postgres-specific issues encountered.
-
----
-
-## What's real vs. what isn't
-
-This distinction is the product's core principle, so it's worth being precise.
-
-**Genuinely real:**
-- **Accounts and auth** — JWT + bcrypt, real users in the database
-- **Database** — the full TRD §4 schema with real foreign keys
-- **File storage** — uploads encrypted at rest with Fernet (AES)
-- **Face embeddings** — MTCNN detection + FaceNet (InceptionResnetV1),
-  producing real 512-dimension vectors. Verified discriminative: ~100%
-  self-match, ~56% between two different people.
-- **Perceptual hashing** — real 64-bit pHash + dHash + aHash, computed server-side.
-  URL tracing requires ≥85% similarity and at least two agreeing hashes; it also
-  records the captured page SHA-256 and requires investigator acceptance before a source is created.
-- **Attribution Gap engine** — rule-based logic walking the real evidence
-  graph, not an LLM guess
-- **Incident report + PDF export** — assembled from real case data, rendered
-  as an actual PDF via reportlab
-
-**Real model, needs your internet:**
-- **Deepfake detection** — integrates a real pretrained model from Hugging
-  Face. If the model can't be reached, the API falls back to a pixel
-  heuristic and **says so explicitly** in the UI (`model_name` shows
-  "fallback", and the explanation states why). It never silently pretends
-  the real model ran. On a machine with normal internet, the real model path
-  runs automatically.
-
-**Manual public-web search assistance:**
-- **Image description and search phrases** — with `GEMINI_API_KEY` configured,
-  Detection Analysis can send an image to Gemini after explicit consent, then
-  create search phrases with Google and Bing links. LINEAGE does not call either
-  search engine or collect results. This is not reverse-image matching. Phrase
-  generation is limited to three runs per uploaded image and supports images
-  up to 12 MB.
-- **Propagation sources and the lineage graph** — sources can still be added
-  manually with **+ Add Source** after an investigator reviews a page. Exact-
-  image discovery across social platforms still requires a dedicated reverse-
-  image-search integration.
-
-**Static content:**
-- The Roadmap page. Forward-looking product copy with no server equivalent.
-
----
-
-## Layout
-
-```
-backend/
-  app/
-    core/       settings, password hashing, JWT
-    db/         SQLAlchemy engine + session
-    models/     the real TRD §4 schema
-    schemas/    Pydantic request/response shapes
-    services/   file_storage · pixel_analysis · face_embedding
-                deepfake_model · attribution · report_builder
-                report_pdf · llm_report · exif_gps · geo_intel
-                knowledge_graph · neo4j_service · graph_store · graph_sync
-                graph_rag · ml_intelligence · case_automation · audit · automation_pdf
-    routers/    one per resource (+ geo, graph, copilot, ml, automation)
-  tests/        pytest suite (unit, API, integration, live-Neo4j)
-  docker-compose.yml   Postgres + API + Neo4j Community
-frontend/
-  src/
-    lib/api.ts          typed client for every endpoint
-    lib/adapters.ts     server shapes → display shapes
-    lib/pipeline.ts     real Incident state machine
-    context/            AuthContext · CaseContext (replaced caseData.ts)
-    components/states   loading / error / empty states
-    screens/            one per screen, all reading from the API
-```
-
-## Optional: LLM-written report summaries
-
-Set `ANTHROPIC_API_KEY` in `backend/.env` and the incident report's summary
-paragraph is written by a real Claude call, given only the already-computed
-facts. Without a key, a deterministic template writes it instead. The
-report's JSON schema is identical either way — only the prose source changes.
-
-## Optional: search phrase generation
-
-Add `GEMINI_API_KEY` to `backend/.env` and restart the API. In a case with an
-uploaded image, open **Detection Analysis**, consent, and select **Generate
-search links**. Gemini describes the image and suggests phrases; Google and
-Bing pages open only when you choose a link. LINEAGE does not collect search
-results or create source records from them. Manually add a page you reviewed
-with **+ Add Source** in Evidence Locker or Lineage. Images over 12 MB are not
-accepted. Google's unpaid Gemini terms may allow image submissions to be used
-to improve services and reviewed by people, so do not submit sensitive images
-using unpaid quota.
-
-## Known gaps
-
-- No Alembic migrations yet (`create_all` runs at startup)
-- Login and upload rate limiting are enabled in-process; use a shared limiter for multi-instance production deployments.
-- Investigator actions are audited, including source tracing/acceptance, media/evidence deletion, and integrity verification; simple viewing is intentionally not treated as an evidentiary action.
-- Audio fingerprinting is implemented; optional audio-deepfake scoring requires a validated configured model.
-- Docker files exist in `backend/` but are untested in this build environment (Neo4j was verified with a local
-  Neo4j 5.26 Community server instead)
-- Frontend browser automation is not bundled; the UI is designed for responsive keyboard-accessible use and should be smoke-tested in Chrome before judging.
-
-## Phase 5–6 production and trust layer
-
-The project includes PostgreSQL/Alembic migration support, Redis background jobs, optional S3-compatible encrypted object storage, scheduled retention cleanup, audit/consent records, a BSA §63 certificate draft workflow, victim-support resources, and English/Hindi PDF report labels.
-
-## Phase 3 + 4 deployment notes
-Includes stronger detection, optional audio/reverse-search integrations, Redis rate limiting, streaming encrypted uploads, short-lived access tokens, refresh rotation, key rotation via current/previous environment keys, retention controls, and deployment caveats.
-
-
-## Phase 1 and 2: measured detector and demo readiness
-Quick commands:
-
-    ./scripts/demo.sh                 # one-command local demo (first run needs internet)
-    ./scripts/demo.sh --offline       # later runs with Wi-Fi off
-    python scripts/demo_check.py --trace-url <your hosted trace page>
-    cd backend && python eval/run_eval.py --check-only    # then run for real; see backend/eval/README.md
-
-Detector accuracy is **not claimed anywhere until you have run the evaluation**. Fill in `docs/DETECTOR_MODEL_CARD.md` from the results.
-Rehearsal checklist and scripts: `docs/DEMO_RUNBOOK.md`.
-
-## Final build notes
-- Cookie-authenticated calls (`/auth/refresh`, `/auth/logout`) need the header `X-Lineage-CSRF: 1`; the bundled frontend sends it. If you call these endpoints yourself, add it.
-- Reports are generated inline unless a worker is configured (`JOB_QUEUE_ENABLED=true` + `REDIS_URL`).
-- The BSA §63 certificate draft is `POST /incidents/{id}/evidence/bsa63-certificate`.
-
-## Release hygiene
-* Build the release zip with `scripts/make_release_zip.sh` (excludes local data, keys, caches; refuses if `package-lock.json` is stale).
-* Production needs `MANIFEST_SIGNING_KEY` (see `deploy/.env.production.example`).
-
-
-## Testing
-Run automated test suites via pytest and npm test. See `docs/RUN_FIRST.md` for verification and runbook details.
+- **Contributing**:
+  1. Run the backend test suite (`pytest -q -p no:cacheprovider`) and dependency audit (`python scripts/audit_python.py`).
+  2. Run the frontend checks (`npx tsc --noEmit`, `npm run test`, `npm run build`, and `npm run test:e2e`).
+  3. Confirm no `.env` files, keys, or test media are staged in `git status`.
+- **Security reporting**: No `SECURITY.md` file is currently present in this repository. Until one is added, please avoid posting suspected vulnerabilities in public issues and contact the repository maintainer privately via GitHub.
+- **License**: No `LICENSE` file is currently present in this repository; copyright and licensing terms are not yet specified.
